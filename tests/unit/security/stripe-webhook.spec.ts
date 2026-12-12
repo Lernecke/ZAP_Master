@@ -784,4 +784,112 @@ test.describe('Stripe Webhook Security & Event Fulfillment (`app/api/webhooks/st
     })
     expect(resUnmatched).toEqual({ updated: false })
   })
+
+  test('deduplicates repeated checkout.session.completed deliveries via stripe_webhook_events without re-running RPC (NF05)', async () => {
+    const seenEventIds = new Set<string>()
+    const mockDb = createMockSupabase({
+      tables: {
+        stripe_webhook_events: (call) => {
+          if (call.operation === 'insert') {
+            const eventId = (call.payload as { event_id?: string })?.event_id ?? ''
+            if (seenEventIds.has(eventId)) {
+              return { error: { code: '23505', message: 'duplicate key value violates unique constraint' } }
+            }
+            seenEventIds.add(eventId)
+            return { data: { event_id: eventId }, error: null }
+          }
+          return { data: null, error: null }
+        },
+      },
+    })
+    setMockSupabaseClients({ admin: mockDb })
+
+    const eventPayload = {
+      id: 'evt_duplicate_check_1',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_dup_1',
+          payment_intent: 'pi_test_dup_1',
+          payment_status: 'paid',
+          customer_details: { email: 'parent@example.com' },
+          metadata: { beneficiary_user_id: 'child-1' },
+        },
+      },
+    }
+
+    const firstRes = await stripeWebhookPOST(buildSignedWebhookRequest(eventPayload))
+    expect(firstRes.status).toBe(200)
+    expect(await firstRes.json()).toEqual({ received: true })
+
+    const secondRes = await stripeWebhookPOST(buildSignedWebhookRequest(eventPayload))
+    expect(secondRes.status).toBe(200)
+    expect(await secondRes.json()).toEqual({ received: true, duplicate: true })
+
+    const rpcCalls = mockDb.calls.filter(
+      (c) => c.kind === 'rpc' && c.target === 'process_stripe_payment_update'
+    )
+    expect(rpcCalls).toHaveLength(1)
+  })
+
+  test('releases stripe_webhook_events claim on HTTP 500 so Stripe retries can succeed (NF05)', async () => {
+    const seenEventIds = new Set<string>()
+    let shouldFailRpc = true
+
+    const mockDb = createMockSupabase({
+      tables: {
+        stripe_webhook_events: (call) => {
+          if (call.operation === 'insert') {
+            const eventId = (call.payload as { event_id?: string })?.event_id ?? ''
+            if (seenEventIds.has(eventId)) {
+              return { error: { code: '23505', message: 'duplicate key value' } }
+            }
+            seenEventIds.add(eventId)
+            return { data: { event_id: eventId }, error: null }
+          }
+          if (call.operation === 'delete') {
+            const eqFilter = call.filters?.find((f) => f.method === 'eq' && f.args[0] === 'event_id')
+            if (eqFilter && typeof eqFilter.args[1] === 'string') {
+              seenEventIds.delete(eqFilter.args[1])
+            }
+            return { data: null, error: null }
+          }
+          return { data: null, error: null }
+        },
+      },
+      rpcs: {
+        process_stripe_payment_update: () => {
+          if (shouldFailRpc) {
+            return { error: { message: 'transient db error' } }
+          }
+          return { data: [{ payment_id: 'pay-retry-1', anmeldung_id: 'anm-retry-1', new_status: 'succeeded' }] }
+        },
+      },
+    })
+    setMockSupabaseClients({ admin: mockDb })
+
+    const eventPayload = {
+      id: 'evt_retry_after_500',
+      object: 'event',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_test_retry_1',
+          payment_intent: 'pi_test_retry_1',
+          payment_status: 'paid',
+          metadata: {},
+        },
+      },
+    }
+
+    const failedRes = await stripeWebhookPOST(buildSignedWebhookRequest(eventPayload))
+    expect(failedRes.status).toBe(500)
+    expect(seenEventIds.has('evt_retry_after_500')).toBe(false)
+
+    shouldFailRpc = false
+    const retryRes = await stripeWebhookPOST(buildSignedWebhookRequest(eventPayload))
+    expect(retryRes.status).toBe(200)
+    expect(await retryRes.json()).toEqual({ received: true })
+  })
 })

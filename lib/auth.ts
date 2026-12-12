@@ -2,10 +2,13 @@ import { betterAuth } from "better-auth"
 import { magicLink } from "better-auth/plugins"
 import { Pool } from "pg"
 import {
-  sendVerificationEmailMailpit,
-  sendMagicLinkEmailMailpit,
-  sendResetPasswordEmailMailpit,
-} from "@/lib/mail/mailpit-client"
+  RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS,
+  AUTH_ACCOUNT_LINKING_CONFIG,
+  MAGIC_LINK_SECURITY_CONFIG,
+  dispatchMagicLinkIfAccountExists,
+  dispatchResetPasswordEmail,
+  dispatchVerificationEmail,
+} from "@/lib/auth/options"
 
 import { passkey } from "@better-auth/passkey"
 
@@ -33,10 +36,7 @@ export const auth = betterAuth({
     },
   },
   account: {
-    accountLinking: {
-      enabled: true,
-      trustedProviders: ["google"],
-    },
+    accountLinking: AUTH_ACCOUNT_LINKING_CONFIG,
   },
   advanced: {
     generateId: () => crypto.randomUUID(),
@@ -44,28 +44,22 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
+    resetPasswordTokenExpiresIn: RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS,
     sendResetPassword: async ({ user, url }: { user: { email: string }; url: string }) => {
-      await sendResetPasswordEmailMailpit({ email: user.email, url })
+      await dispatchResetPasswordEmail({ user, url })
     },
   },
   emailVerification: {
     sendOnSignUp: true,
     sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
-      await sendVerificationEmailMailpit({ email: user.email, url })
+      await dispatchVerificationEmail({ user, url })
     },
   },
   plugins: [
     magicLink({
-      disableSignUp: true,
+      disableSignUp: MAGIC_LINK_SECURITY_CONFIG.disableSignUp,
       sendMagicLink: async ({ email, url }, ctx) => {
-        if (ctx) {
-          const existingUser = await ctx.context.internalAdapter.findUserByEmail(email)
-          if (!existingUser?.user) {
-            console.log(`[MagicLink] Skipped sending magic link to ${email} - no account found`)
-            return
-          }
-        }
-        await sendMagicLinkEmailMailpit({ email, url })
+        await dispatchMagicLinkIfAccountExists({ email, url }, ctx)
       },
     }),
     passkey(),

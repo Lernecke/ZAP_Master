@@ -1,5 +1,7 @@
+import { Suspense } from 'react'
 import Link from 'next/link'
 import { Zap } from 'lucide-react'
+import { Skeleton } from '@/app/components/ui/skeleton'
 import { RegisterForm } from './register-form'
 
 
@@ -18,8 +20,30 @@ export default function RegisterPage() {
       </header>
 
       <main className="flex-1 flex items-center justify-center px-6 py-12">
-        <RegisterForm />
+        <Suspense fallback={<RegisterFormSkeleton />}>
+          <RegisterForm />
+        </Suspense>
       </main>
+    </div>
+  )
+}
+
+function RegisterFormSkeleton() {
+  return (
+    <div className="w-full max-w-md space-y-8">
+      <div className="space-y-2 text-center">
+        <Skeleton className="h-9 w-64 mx-auto" />
+        <Skeleton className="h-5 w-72 mx-auto" />
+      </div>
+      <div className="rounded-2xl border border-border bg-card p-8 space-y-6">
+        <div className="grid grid-cols-2 gap-4">
+          <Skeleton className="h-11 w-full rounded-xl" />
+          <Skeleton className="h-11 w-full rounded-xl" />
+        </div>
+        <Skeleton className="h-11 w-full rounded-xl" />
+        <Skeleton className="h-11 w-full rounded-xl" />
+        <Skeleton className="h-12 w-full rounded-xl" />
+      </div>
     </div>
   )
 }

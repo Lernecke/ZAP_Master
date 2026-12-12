@@ -398,7 +398,47 @@ test.describe('Cron, Storage, XSS, Admin & IDOR Security Suite', () => {
         p_checkout_session_id: 'cs_manual_1',
         p_payment_intent_id: 'pi_manual_1',
         p_status: 'succeeded',
+        p_payment_id: 'pay-manual-1',
       })
+    })
+
+    test('manuallyMarkPaymentSucceededAction fulfills pure bank_transfer payment (null Stripe IDs) via p_payment_id', async () => {
+      setMockCookie('admin_payments_auth_session', 'authenticated')
+      const mockDb = createMockSupabase({
+        tables: {
+          payments: {
+            select: {
+              data: {
+                id: 'pay-bank-1',
+                stripe_checkout_session_id: null,
+                stripe_payment_intent_id: null,
+                anmeldung_id: 'anm-bank-1',
+              },
+            },
+          },
+        },
+        rpcs: {
+          process_stripe_payment_update: {
+            data: [{ payment_id: 'pay-bank-1', anmeldung_id: 'anm-bank-1', new_status: 'succeeded' }],
+          },
+        },
+      })
+      setMockSupabaseClients({ admin: mockDb })
+
+      const res = await manuallyMarkPaymentSucceededAction('pay-bank-1')
+      expect(res).toEqual({ success: true })
+
+      const rpcCall = mockDb.calls.find(
+        (c) => c.kind === 'rpc' && c.target === 'process_stripe_payment_update'
+      )
+      expect(rpcCall?.payload).toMatchObject({
+        p_checkout_session_id: null,
+        p_payment_intent_id: null,
+        p_status: 'succeeded',
+        p_payment_id: 'pay-bank-1',
+      })
+      // No fallback direct update needed when RPC matched the payment row
+      expect(mockDb.calls.filter((c) => c.kind === 'from' && c.operation === 'update')).toHaveLength(0)
     })
 
     test('updateUserRole and deleteUser prevent admin self-demotion and self-deletion', async () => {
@@ -501,6 +541,69 @@ test.describe('Cron, Storage, XSS, Admin & IDOR Security Suite', () => {
         success: false,
         error: 'Keine Berechtigung zum Anzeigen dieser Kurse.',
       })
+    })
+
+    test('createChildAccountAction and regenerateChildMagicLinkAction issue Magic Link tokens valid for 24 hours', async () => {
+      setMockSession({
+        user: {
+          id: 'parent-ok-1',
+          email: 'parent-ok@example.com',
+          name: 'Parent OK',
+          role: 'user',
+          accountType: 'parent_solo',
+        },
+        supabaseAccessToken: 'tok_parent',
+      })
+
+      const mockDb = createMockSupabase({
+        tables: {
+          user: (call) => {
+            if (call.operation === 'select') {
+              const isById = call.filters?.some((f) => f.method === 'eq' && f.args[0] === 'id')
+              if (isById) {
+                return {
+                  data: {
+                    id: 'child-ok-1',
+                    email: 'child-ok@example.com',
+                    parent_id: 'parent-ok-1',
+                    name: 'Lena Muster',
+                  },
+                }
+              }
+              return { data: null }
+            }
+            return { data: null }
+          },
+        },
+      })
+      setMockSupabaseClients({ admin: mockDb })
+
+      const beforeMs = Date.now()
+      const createRes = await createChildAccountAction({
+        firstName: 'Lena',
+        lastName: 'Muster',
+        email: 'child-ok@example.com',
+      })
+      expect(createRes.success).toBe(true)
+      expect(createRes.magicLinkUrl).toContain('/api/auth/magic-link/verify?token=')
+
+      const regenRes = await regenerateChildMagicLinkAction('child-ok-1')
+      expect(regenRes.success).toBe(true)
+      const afterMs = Date.now()
+
+      const verificationInserts = mockDb.calls.filter(
+        (c) => c.kind === 'from' && c.target === 'verification' && c.operation === 'insert'
+      )
+      expect(verificationInserts).toHaveLength(2)
+
+      const twentyFourHoursMs = 24 * 60 * 60 * 1000
+      for (const insertCall of verificationInserts) {
+        const payload = insertCall.payload as { expiresAt: string; value: string }
+        const expiresAtMs = new Date(payload.expiresAt).getTime()
+        expect(expiresAtMs).toBeGreaterThanOrEqual(beforeMs + twentyFourHoursMs - 5000)
+        expect(expiresAtMs).toBeLessThanOrEqual(afterMs + twentyFourHoursMs + 5000)
+        expect(JSON.parse(payload.value)).toMatchObject({ email: 'child-ok@example.com' })
+      }
     })
   })
 

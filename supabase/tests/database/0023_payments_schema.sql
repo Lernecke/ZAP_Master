@@ -25,7 +25,7 @@ ins_anmeldung as (
         kurs_id, child_firstname, child_lastname, child_class_level, child_gender,
         parent_email, parent_phone, status
     ) select 
-        id, 'Zoe', 'Test', '6. Klasse', 'w', 'zoe@example.com', '0791112233', 'pending'
+        id, 'Zoe', 'Test', '6. Klasse', 'w', 'zoe@example.com', '0791112233', 'eingegangen'
     from ins_kurs
     returning id
 ),

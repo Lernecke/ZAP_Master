@@ -15,6 +15,7 @@
     "test:security:e2e": "node scripts/with-local-supabase.mjs playwright test tests/security-api.spec.ts",
     "db:reset:test": "node scripts/db-reset-local.mjs",
     "test:data-migration": "node scripts/test-data-migration.mjs",
+    "verify:migration-integrity": "node scripts/verify-migration-integrity.mjs",
     "build:test": "node scripts/with-local-supabase.mjs next build",
     "start:test": "node scripts/with-local-supabase.mjs next start",
     "test:routes": "node scripts/with-local-supabase.mjs playwright test tests/routes.spec.ts",

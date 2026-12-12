@@ -1,6 +1,7 @@
 'use server'
 
 import { auth } from '@/lib/auth/config'
+import { CHILD_MAGIC_LINK_EXPIRES_IN_MS } from '@/lib/auth/options'
 import { createAdminSupabaseClient } from '@/lib/supabase/server'
 import { sendMagicLinkEmailMailpit } from '@/lib/mail/mailpit-client'
 import { createChildAccountSchema, type CreateChildAccountInput, type ChildAccount } from '@/types/family'
@@ -235,7 +236,7 @@ async function generateAndSendMagicLink(email: string): Promise<{
   try {
     const supabase = createAdminSupabaseClient()
     const token = crypto.randomUUID()
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() // 24 hours
+    const expiresAt = new Date(Date.now() + CHILD_MAGIC_LINK_EXPIRES_IN_MS).toISOString() // 24 hours
 
     const { data: user } = await supabase
       .from('user')

@@ -53,8 +53,8 @@ export async function GET(req: Request) {
     
     // If we still don't have it, try metadata
     if (parentName === 'Unbekannt' && payment.metadata && typeof payment.metadata === 'object') {
-      const meta = payment.metadata as Record<string, any>
-      if (meta.payer_email) {
+      const meta = payment.metadata as Record<string, unknown>
+      if (typeof meta.payer_email === 'string' && meta.payer_email) {
         parentName = meta.payer_email
       }
     }
@@ -92,7 +92,7 @@ export async function GET(req: Request) {
         qrBill.attachTo(pdf);
 
         const chunks: Buffer[] = []
-        pdf.on('data', (chunk: any) => chunks.push(Buffer.from(chunk)))
+        pdf.on('data', (chunk: Buffer | Uint8Array) => chunks.push(Buffer.from(chunk)))
         pdf.on('end', () => resolve(Buffer.concat(chunks)))
         pdf.on('error', (err: Error) => reject(err))
         

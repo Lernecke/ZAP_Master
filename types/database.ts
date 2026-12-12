@@ -1745,6 +1745,24 @@ export type Database = {
           },
         ]
       }
+      stripe_webhook_events: {
+        Row: {
+          event_id: string
+          event_type: string
+          processed_at: string
+        }
+        Insert: {
+          event_id: string
+          event_type: string
+          processed_at?: string
+        }
+        Update: {
+          event_id?: string
+          event_type?: string
+          processed_at?: string
+        }
+        Relationships: []
+      }
       user: {
         Row: {
           id: string
@@ -2464,6 +2482,7 @@ export type Database = {
           p_payment_intent_id?: string | null
           p_status: string
           p_metadata?: Json
+          p_payment_id?: string | null
         }
         Returns: {
           payment_id: string

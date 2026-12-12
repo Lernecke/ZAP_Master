@@ -22,6 +22,14 @@ import {
   isAdmin,
 } from '@/lib/auth/guards'
 import { clearAuthSessionCookie, signOutAction } from '@/lib/auth/actions'
+import {
+  RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS,
+  CHILD_MAGIC_LINK_EXPIRES_IN_MS,
+  AUTH_ACCOUNT_LINKING_CONFIG,
+  MAGIC_LINK_SECURITY_CONFIG,
+  dispatchMagicLinkIfAccountExists,
+  dispatchResetPasswordEmail,
+} from '@/lib/auth/options'
 import { registerUserWithoutConfirmation } from '@/app/(auth)/register/actions'
 import {
   createAdminSupabaseClient,
@@ -368,6 +376,18 @@ test.describe('Auth Cookie Management & Registration Actions', () => {
     setMockCookie('better-auth.session_token', 'val2')
     setMockCookie('__Secure-better-auth.session_token', 'val3')
 
+    await clearAuthSessionCookie()
+    expect(getDeletedCookies()).toEqual([
+      'zap_auth_session',
+      'better-auth.session_token',
+      '__Secure-better-auth.session_token',
+    ])
+
+    resetMocks()
+    setMockCookie('zap_auth_session', 'val1')
+    setMockCookie('better-auth.session_token', 'val2')
+    setMockCookie('__Secure-better-auth.session_token', 'val3')
+
     const res = await signOutAction()
     expect(res).toEqual({ success: true })
     expect(getDeletedCookies()).toEqual([
@@ -451,5 +471,67 @@ test.describe('Supabase Client Privilege Separation', () => {
     expect(() => createAuthenticatedSupabaseClient('opaque_better_auth_session_token')).toThrow(
       'SUPABASE_SERVICE_ROLE_KEY is not defined'
     )
+  })
+})
+
+// ============================================================================
+// 7. Better Auth Security Configuration & Anti-Enumeration (FA01, FA02, FA05, NF01)
+// ============================================================================
+
+test.describe('Better Auth Security Configuration & Anti-Enumeration (lib/auth/options.ts)', () => {
+  test('enforces 1h reset-password token TTL, 24h child magic-link TTL, Google account linking, and disableSignUp', async () => {
+    expect(RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS).toBe(3600)
+    expect(CHILD_MAGIC_LINK_EXPIRES_IN_MS).toBe(24 * 60 * 60 * 1000)
+    expect(AUTH_ACCOUNT_LINKING_CONFIG).toEqual({
+      enabled: true,
+      trustedProviders: ['google'],
+    })
+    expect(MAGIC_LINK_SECURITY_CONFIG.disableSignUp).toBe(true)
+
+    await dispatchResetPasswordEmail({
+      user: { email: 'reset@example.com' },
+      url: 'http://localhost:3000/reset-password?token=tok_reset_1',
+    })
+    expect(getMailpitSent()).toEqual([
+      {
+        type: 'reset-password',
+        email: 'reset@example.com',
+        url: 'http://localhost:3000/reset-password?token=tok_reset_1',
+      },
+    ])
+  })
+
+  test('dispatchMagicLinkIfAccountExists silently skips unknown emails (anti-enumeration) and sends to existing accounts', async () => {
+    const unknownRes = await dispatchMagicLinkIfAccountExists(
+      { email: 'nonexistent@example.com', url: 'http://localhost:3000/api/auth/magic-link/verify?token=t1' },
+      {
+        context: {
+          internalAdapter: {
+            findUserByEmail: async () => null,
+          },
+        },
+      }
+    )
+    expect(unknownRes).toEqual({ sent: false })
+    expect(getMailpitSent()).toHaveLength(0)
+
+    const existingRes = await dispatchMagicLinkIfAccountExists(
+      { email: 'existing@example.com', url: 'http://localhost:3000/api/auth/magic-link/verify?token=t2' },
+      {
+        context: {
+          internalAdapter: {
+            findUserByEmail: async () => ({ user: { id: 'user-1', email: 'existing@example.com' } }),
+          },
+        },
+      }
+    )
+    expect(existingRes).toEqual({ sent: true })
+    expect(getMailpitSent()).toEqual([
+      {
+        type: 'magic-link',
+        email: 'existing@example.com',
+        url: 'http://localhost:3000/api/auth/magic-link/verify?token=t2',
+      },
+    ])
   })
 })

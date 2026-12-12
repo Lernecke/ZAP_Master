@@ -15,6 +15,8 @@ const eslintConfig = defineConfig([
     // Contains no lintable files (only .md/.sql/.pdf); one subfolder is permission-restricted
     // (docs/migration-evidence/private/), which otherwise crashes the directory scan with EPERM.
     "docs/**",
+    // Local standalone IBAN helper scripts (CommonJS scratch utilities)
+    "test-iban*.js",
   ]),
 ]);
 

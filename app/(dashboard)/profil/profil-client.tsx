@@ -882,7 +882,7 @@ export function ProfilClient({ profile, stats, payments }: ProfilClientProps) {
       <div>
         <h4 className="font-semibold text-sm">Zahlung ausstehend - Aktion erforderlich</h4>
         <p className="text-sm mt-1">
-          Eine oder mehrere Zahlungen sind noch ausstehend oder konnten nicht erfolgreich abgeschlossen werden. Bitte überprüfe deine Zahlungshistorie unter "Mein Profil", um den Zugang zu deinen Kursen wiederherzustellen.
+          Eine oder mehrere Zahlungen sind noch ausstehend oder konnten nicht erfolgreich abgeschlossen werden. Bitte überprüfe deine Zahlungshistorie unter &quot;Mein Profil&quot;, um den Zugang zu deinen Kursen wiederherzustellen.
         </p>
       </div>
     </div>

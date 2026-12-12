@@ -42,9 +42,48 @@ export async function POST(req: Request) {
 
   const adminSupabase = createAdminSupabaseClient()
 
+  // NF05: Event-ID deduplication — atomically claim event.id only for handled, actionable events.
+  // Duplicate deliveries hit Postgres unique violation (23505) and are acknowledged idempotently.
+  let eventClaimed = false
+  const claimWebhookEvent = async (): Promise<NextResponse | null> => {
+    if (!event.id) return null
+    const { error: claimError } = await adminSupabase
+      .from('stripe_webhook_events')
+      .insert({
+        event_id: event.id,
+        event_type: event.type,
+      })
+
+    if (claimError) {
+      const pgCode = (claimError as { code?: string }).code
+      if (pgCode === '23505') {
+        return NextResponse.json({ received: true, duplicate: true })
+      }
+      console.warn('Could not record stripe_webhook_events claim, continuing with RPC idempotency:', claimError)
+    } else {
+      eventClaimed = true
+    }
+    return null
+  }
+
+  const releaseEventClaim = async () => {
+    if (!eventClaimed || !event.id) return
+    try {
+      await adminSupabase
+        .from('stripe_webhook_events')
+        .delete()
+        .eq('event_id', event.id)
+    } catch (releaseErr) {
+      console.error('Failed to release stripe_webhook_events claim for %s:', event.id, releaseErr)
+    }
+  }
+
   try {
     switch (event.type) {
       case 'checkout.session.completed': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const session = event.data.object as Stripe.Checkout.Session
         const sessionId = session.id
         const paymentIntentId = typeof session.payment_intent === 'string'
@@ -71,6 +110,7 @@ export async function POST(req: Request) {
 
         if (error) {
           console.error('Failed to update payment status for checkout.session.completed:', error)
+          await releaseEventClaim()
           return NextResponse.json({ error: 'Database update failed' }, { status: 500 })
         }
         break
@@ -78,6 +118,9 @@ export async function POST(req: Request) {
 
       case 'invoice.paid':
       case 'invoice.payment_succeeded': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const invoice = event.data.object as Stripe.Invoice
         await fulfillSystemPaymentFromStripeInvoice({
           adminSupabase,
@@ -87,6 +130,9 @@ export async function POST(req: Request) {
       }
 
       case 'payment_intent.succeeded': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const paymentIntent = event.data.object as Stripe.PaymentIntent
         const paymentIntentId = paymentIntent.id
 
@@ -106,6 +152,9 @@ export async function POST(req: Request) {
       }
 
       case 'payment_intent.payment_failed': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const paymentIntent = event.data.object as Stripe.PaymentIntent
         const paymentIntentId = paymentIntent.id
 
@@ -125,6 +174,9 @@ export async function POST(req: Request) {
       }
 
       case 'charge.refunded': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const charge = event.data.object as Stripe.Charge
         const paymentIntentId = typeof charge.payment_intent === 'string'
           ? charge.payment_intent
@@ -144,6 +196,7 @@ export async function POST(req: Request) {
 
         if (result.error) {
           console.error('Failed to update payment status for charge.refunded:', result.error)
+          await releaseEventClaim()
           return NextResponse.json({ error: 'Database update failed' }, { status: 500 })
         }
         break
@@ -156,6 +209,9 @@ export async function POST(req: Request) {
         if (refund.status && refund.status !== 'succeeded') {
           break
         }
+
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
 
         let paymentIntentId = typeof refund.payment_intent === 'string'
           ? refund.payment_intent
@@ -187,6 +243,7 @@ export async function POST(req: Request) {
 
         if (result.error) {
           console.error('Failed to update payment status for %s:', event.type, result.error)
+          await releaseEventClaim()
           return NextResponse.json({ error: 'Database update failed' }, { status: 500 })
         }
         break
@@ -204,6 +261,9 @@ export async function POST(req: Request) {
           : creditNote.invoice?.id || null
 
         if (invoiceId) {
+          const duplicateRes = await claimWebhookEvent()
+          if (duplicateRes) return duplicateRes
+
           const result = await refundSystemPaymentFromStripe({
             adminSupabase,
             paymentIntentId: null,
@@ -220,6 +280,7 @@ export async function POST(req: Request) {
 
           if (result.error) {
             console.error('Failed to update payment status for %s:', event.type, result.error)
+            await releaseEventClaim()
             return NextResponse.json({ error: 'Database update failed' }, { status: 500 })
           }
         }
@@ -228,6 +289,9 @@ export async function POST(req: Request) {
 
       case 'invoice.voided':
       case 'invoice.marked_uncollectible': {
+        const duplicateRes = await claimWebhookEvent()
+        if (duplicateRes) return duplicateRes
+
         const invoice = event.data.object as Stripe.Invoice
         const result = await refundSystemPaymentFromStripe({
           adminSupabase,
@@ -241,6 +305,7 @@ export async function POST(req: Request) {
 
         if (result.error) {
           console.error('Failed to update payment status for %s:', event.type, result.error)
+          await releaseEventClaim()
           return NextResponse.json({ error: 'Database update failed' }, { status: 500 })
         }
         break
@@ -254,6 +319,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ received: true })
   } catch (error) {
     console.error('Stripe Webhook processing error for event %s:', event.type, error)
+    await releaseEventClaim()
     return NextResponse.json(
       { error: 'Internal server error while processing webhook' },
       { status: 500 }

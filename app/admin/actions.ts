@@ -303,14 +303,14 @@ export async function getAdminUsersDataAction(userSearchQuery = ''): Promise<{
 
     // 1. Fetch Better Auth users from table "user"
     try {
-      const { data: rawBetterUsers, error: betterErr } = await (adminSupabase as any)
+      const { data: rawBetterUsers, error: betterErr } = await adminSupabase
         .from('user')
         .select('id, email, name, role, createdAt')
 
       if (betterErr) {
         console.error('Error fetching table "user":', betterErr)
       } else if (rawBetterUsers && Array.isArray(rawBetterUsers)) {
-        rawBetterUsers.forEach((u: any) => {
+        rawBetterUsers.forEach((u) => {
           registerUser({
             id: u.id,
             email: u.email || null,
@@ -325,32 +325,7 @@ export async function getAdminUsersDataAction(userSearchQuery = ''): Promise<{
       console.error('Failed to query "user" table:', e)
     }
 
-    // 2. Fetch Profiles from table "profiles"
-    try {
-      const { data: rawProfiles, error: profilesErr } = await (adminSupabase as any)
-        .from('profiles')
-        .select('id, email, first_name, last_name, role, created_at')
-
-      if (profilesErr) {
-        console.error('Error fetching table "profiles":', profilesErr)
-      } else if (rawProfiles && Array.isArray(rawProfiles)) {
-        rawProfiles.forEach((p: any) => {
-          const displayName = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email || p.id
-          registerUser({
-            id: String(p.id),
-            email: p.email || null,
-            name: displayName,
-            role: p.role || 'user',
-            created_at: p.created_at || null,
-            source: 'Supabase Profile',
-          })
-        })
-      }
-    } catch (e) {
-      console.error('Failed to query "profiles" table:', e)
-    }
-
-    // 3. Fetch Supabase Auth users
+    // 2. Fetch Supabase Auth users
     try {
       const { data: rawAuthUsers, error: authUsersErr } = await adminSupabase.auth.admin.listUsers()
 
@@ -464,8 +439,9 @@ export async function manuallyMarkPaymentSucceededAction(paymentId: string): Pro
       return { success: false, error: 'Zahlungsdatensatz nicht gefunden' }
     }
 
-    // Call RPC to process status update atomically
-    const { error: rpcErr } = await adminSupabase.rpc('process_stripe_payment_update', {
+    // Call RPC to process status update atomically (p_payment_id ensures pure bank_transfer rows
+    // with NULL stripe_checkout_session_id / stripe_payment_intent_id match and trigger full fulfillment)
+    const { data: rpcData, error: rpcErr } = await adminSupabase.rpc('process_stripe_payment_update', {
       p_checkout_session_id: payment.stripe_checkout_session_id,
       p_payment_intent_id: payment.stripe_payment_intent_id,
       p_status: 'succeeded',
@@ -473,10 +449,14 @@ export async function manuallyMarkPaymentSucceededAction(paymentId: string): Pro
         manually_flagged_succeeded_at: new Date().toISOString(),
         flagged_by: 'admin_dashboard',
       },
+      p_payment_id: payment.id,
     })
 
-    if (rpcErr) {
-      // Direct update fallback if RPC fails
+    const rpcUnmatched =
+      Array.isArray(rpcData) && rpcData.length > 0 && !rpcData[0]?.payment_id
+
+    if (rpcErr || rpcUnmatched) {
+      // Direct update fallback if RPC fails or returned no match
       await adminSupabase
         .from('payments')
         .update({
