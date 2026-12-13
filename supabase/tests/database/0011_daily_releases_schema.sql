@@ -156,18 +156,15 @@ select ok(
     'daily_releases-Leserichtlinie fuer Lernende prueft beneficiary_user_id, Storno-Status und Zeitfenster'
 );
 
--- 7) beneficiary_user_id-Auto-Verknuepfung per E-Mail. profiles.id ist FK auf auth.users(id) --
---    dieselbe Kette existiert bei jedem echten Signup (auto_create_profile_on_signup-Trigger), im
---    Testfixture muss die auth.users-Zeile deshalb explizit mit angelegt werden.
-with fixture_auth_user as (
-    insert into auth.users (id) values (gen_random_uuid())
-    returning id
-), fixture_profile as (
-    insert into public.profiles (id, email, role)
-    select id, 'pgtap-eltern@example.com', 'user' from fixture_auth_user
+-- 7) beneficiary_user_id-Auto-Verknuepfung per E-Mail gegen Better Auth public."user"
+--    (aktualisiert nach Konsolidierung von public.profiles -> public."user" in 20260804090000
+--    und 20260921165500_fix_link_anmeldung_beneficiary.sql).
+with fixture_user as (
+    insert into public."user" (id, name, email, role)
+    values (gen_random_uuid()::text, 'pgTAP Eltern', 'pgtap-eltern@example.com', 'user')
     returning id
 )
-select set_config('pgtap.profile_id', (select id::text from fixture_profile), true);
+select set_config('pgtap.profile_id', (select id from fixture_user), true);
 
 with fixture_anmeldung as (
     insert into public.intensivwoche_anmeldungen (

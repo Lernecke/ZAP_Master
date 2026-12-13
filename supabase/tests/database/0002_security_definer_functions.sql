@@ -41,15 +41,28 @@ select ok(
     'book_intensivwoche_kurs(...) hat expliziten search_path'
 );
 
-select is_definer(
-    'public', 'handle_new_user',
-    'handle_new_user() ist SECURITY DEFINER'
+-- handle_new_user() wurde bei der Better-Auth-Konsolidierung (20260804090000_migrate_profiles_to_user.sql)
+-- gezielt entfernt. Stattdessen wird geprueft, dass sie nicht mehr existiert und dass ALLE
+-- aktuellen SECURITY DEFINER-Funktionen im public-Schema einen expliziten search_path setzen.
+select hasnt_function(
+    'public', 'handle_new_user', array[]::name[],
+    'Legacy-Funktion handle_new_user() wurde bei der Better-Auth-Konsolidierung entfernt'
 );
 select ok(
-    (select proconfig is not null
-       and exists (select 1 from unnest(proconfig) cfg where cfg like 'search_path=%')
-       from pg_proc where oid = 'public.handle_new_user()'::regprocedure),
-    'handle_new_user() hat expliziten search_path'
+    not exists (
+        select 1
+          from pg_proc p
+          join pg_namespace n on n.oid = p.pronamespace
+         where n.nspname = 'public'
+           and p.prosecdef
+           and (
+             p.proconfig is null
+             or not exists (
+               select 1 from unnest(p.proconfig) cfg where cfg like 'search_path=%'
+             )
+           )
+    ),
+    'alle SECURITY DEFINER-Funktionen im public-Schema haben expliziten search_path'
 );
 
 select is_definer(

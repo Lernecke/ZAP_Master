@@ -134,6 +134,13 @@
 -- (PK- und UNIQUE-Index). Keine neue Sequenz (uuid-PK per gen_random_uuid(), kein serial/identity).
 -- Alle Werte empirisch per psql gegen die lokale Instanz nach `supabase db reset --local`
 -- verifiziert, nicht nur rechnerisch hergeleitet.
+--
+-- Angepasst durch die Better-Auth-, Payment- und Rate-Limit-Migrationen (20260804080000 bis
+-- 20261007100000): netto +7 Tabellen (+user, +session, +account, +verification, +passkey,
+-- +payments, +stripe_webhook_events, +rateLimit, -profiles; alle 57 mit RLS), Funktionen/
+-- SECURITY DEFINER netto unveraendert (-handle_new_user, +process_stripe_payment_update),
+-- netto +1 RLS-Policy (172), +20 Constraints (236), +19 Indizes (157). Views (1), Sequenzen
+-- (15) und Trigger (24) unveraendert. Empirisch per psql verifiziert nach `db reset --local`.
 
 begin;
 
@@ -141,14 +148,14 @@ select plan(10);
 
 select is(
     (select count(*)::int from pg_tables where schemaname = 'public'),
-    50,
-    '50 Tabellen im public-Schema'
+    57,
+    '57 Tabellen im public-Schema'
 );
 
 select is(
     (select count(*)::int from pg_tables where schemaname = 'public' and rowsecurity),
-    50,
-    'alle 50 public-Tabellen haben RLS aktiviert'
+    57,
+    'alle 57 public-Tabellen haben RLS aktiviert'
 );
 
 select is(
@@ -178,8 +185,8 @@ select is(
 
 select is(
     (select count(*)::int from pg_policies where schemaname = 'public'),
-    171,
-    '171 RLS-Policies im public-Schema'
+    172,
+    '172 RLS-Policies im public-Schema'
 );
 
 select is(
@@ -194,14 +201,14 @@ select is(
        join pg_class c on c.oid = con.conrelid
        join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public'),
-    216,
-    '216 Constraints (PK/UNIQUE/FK/CHECK) im public-Schema'
+    236,
+    '236 Constraints (PK/UNIQUE/FK/CHECK) im public-Schema'
 );
 
 select is(
     (select count(*)::int from pg_indexes where schemaname = 'public'),
-    138,
-    '138 Indizes im public-Schema'
+    157,
+    '157 Indizes im public-Schema'
 );
 
 select is(
