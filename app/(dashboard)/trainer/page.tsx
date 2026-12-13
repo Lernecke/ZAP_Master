@@ -1,7 +1,8 @@
 import { auth } from '@/lib/auth/config'
 import { createAuthenticatedSupabaseClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
-import { Exam, ExamGroup } from '@/types/exam'
+import { Exam } from '@/types/exam'
+import { selectPrimaryExam } from '@/lib/trainer/select-exam'
 import ExamGroupCard from '@/app/components/exam/ExamGroupCard'
 import { Calculator, BookOpen } from 'lucide-react'
 
@@ -23,8 +24,8 @@ export default async function TrainerPage() {
     console.error('Error fetching exams:', error)
   }
 
-  // Group exams by subject and year
-  const groupedExams: ExamGroup[] = []
+  // Group exams by subject and year and pick one canonical exam per group
+  const primaryExams: Exam[] = []
 
   if (exams) {
     const examMap = new Map<string, Exam[]>()
@@ -49,32 +50,30 @@ export default async function TrainerPage() {
       examMap.get(key)!.push(fullExam)
     })
 
-    examMap.forEach((variants, key) => {
-      const [subject, year] = key.split('-')
-      groupedExams.push({
-        year: parseInt(year),
-        subject: subject as 'Math' | 'German',
-        variants,
-      })
+    examMap.forEach((variants) => {
+      const selected = selectPrimaryExam(variants)
+      if (selected) {
+        primaryExams.push(selected)
+      }
     })
 
     // Sort by year descending
-    groupedExams.sort((a, b) => b.year - a.year)
+    primaryExams.sort((a, b) => b.year - a.year)
   }
 
-  const mathExams = groupedExams.filter((g) => g.subject === 'Math')
-  const germanExams = groupedExams.filter((g) => g.subject === 'German')
+  const mathExams = primaryExams.filter((e) => e.subject === 'Math')
+  const germanExams = primaryExams.filter((e) => e.subject === 'German')
 
   return (
     <div className="p-6 lg:p-8">
       <div className="mb-8">
         <h1 className="text-3xl font-bold text-foreground">Prüfungstrainer</h1>
         <p className="text-muted-foreground mt-1">
-          Übe mit echten und KI-generierten Prüfungen
+          Übe mit echten ZAP-Prüfungen
         </p>
       </div>
 
-      {groupedExams.length === 0 ? (
+      {primaryExams.length === 0 ? (
         <div className="rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
             <p className="text-muted-foreground mb-4">
               Noch keine Prüfungen vorhanden. Importiere zuerst Prüfungen in die Datenbank.
@@ -93,12 +92,10 @@ export default async function TrainerPage() {
                   <span className="text-sm text-muted-foreground">({mathExams.length} Prüfungsjahre)</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                  {mathExams.map((group) => (
+                  {mathExams.map((exam) => (
                     <ExamGroupCard
-                      key={`${group.subject}-${group.year}`}
-                      year={group.year}
-                      subject={group.subject}
-                      variants={group.variants}
+                      key={`${exam.subject}-${exam.year}`}
+                      exam={exam}
                       icon={<Calculator className="w-6 h-6 text-primary" />}
                       colorClass="bg-primary/10"
                     />
@@ -118,12 +115,10 @@ export default async function TrainerPage() {
                   <span className="text-sm text-muted-foreground">({germanExams.length} Prüfungsjahre)</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                  {germanExams.map((group) => (
+                  {germanExams.map((exam) => (
                     <ExamGroupCard
-                      key={`${group.subject}-${group.year}`}
-                      year={group.year}
-                      subject={group.subject}
-                      variants={group.variants}
+                      key={`${exam.subject}-${exam.year}`}
+                      exam={exam}
                       icon={<BookOpen className="w-6 h-6 text-yellow-600 dark:text-yellow-500" />}
                       colorClass="bg-yellow-500/10"
                     />
