@@ -26,10 +26,13 @@ import {
   RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS,
   CHILD_MAGIC_LINK_EXPIRES_IN_MS,
   AUTH_ACCOUNT_LINKING_CONFIG,
+  AUTH_RATE_LIMIT_CONFIG,
   MAGIC_LINK_SECURITY_CONFIG,
   dispatchMagicLinkIfAccountExists,
   dispatchResetPasswordEmail,
 } from '@/lib/auth/options'
+import { betterAuth } from 'better-auth'
+import { memoryAdapter } from 'better-auth/adapters/memory'
 import { registerUserWithoutConfirmation } from '@/app/(auth)/register/actions'
 import {
   createAdminSupabaseClient,
@@ -533,5 +536,113 @@ test.describe('Better Auth Security Configuration & Anti-Enumeration (lib/auth/o
         url: 'http://localhost:3000/api/auth/magic-link/verify?token=t2',
       },
     ])
+  })
+
+  test('enforces persistent database-backed Better Auth rate limiting across instances (NF01)', async () => {
+    expect(AUTH_RATE_LIMIT_CONFIG).toEqual({
+      enabled: true,
+      window: 60,
+      max: 100,
+      storage: 'database',
+      modelName: 'rateLimit',
+    })
+
+    // Shared backing store simulating PostgreSQL public."rateLimit" across independent serverless instances
+    const sharedDb: Record<string, Array<Record<string, unknown>>> = {
+      user: [],
+      session: [],
+      account: [],
+      verification: [],
+      rateLimit: [],
+    }
+
+    const createTestAuth = () =>
+      betterAuth({
+        database: memoryAdapter(sharedDb),
+        secret: 'test-secret-key-for-rate-limit-verification-32chars',
+        baseURL: 'http://localhost:3000',
+        emailAndPassword: {
+          enabled: true,
+          sendResetPassword: async () => {},
+        },
+        rateLimit: AUTH_RATE_LIMIT_CONFIG,
+        advanced: {
+          ipAddress: {
+            ipAddressHeaders: ['x-forwarded-for', 'x-real-ip'],
+          },
+        },
+      })
+
+    const instanceA = createTestAuth()
+    const instanceB = createTestAuth()
+
+    const signInRequest = (ip: string) =>
+      new Request('http://localhost:3000/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': ip,
+        },
+        body: JSON.stringify({
+          email: 'brute-force-target@example.com',
+          password: 'wrong-password-123',
+        }),
+      })
+
+    // Attempts 1 & 2 on instance A are persisted into the shared rateLimit table
+    const res1 = await instanceA.handler(signInRequest('203.0.113.10'))
+    const res2 = await instanceA.handler(signInRequest('203.0.113.10'))
+    expect(res1.status).not.toBe(429)
+    expect(res2.status).not.toBe(429)
+
+    // Attempt 3 on a DIFFERENT instance (instance B) continues the persisted DB counter
+    const res3 = await instanceB.handler(signInRequest('203.0.113.10'))
+    expect(res3.status).not.toBe(429)
+
+    const attackerBucket = sharedDb.rateLimit.find(
+      (row) => row.key === '203.0.113.10|/sign-in/email'
+    )
+    expect(attackerBucket).toBeDefined()
+    expect(attackerBucket?.count).toBe(3)
+    expect(typeof attackerBucket?.lastRequest).toBe('number')
+
+    // Attempt 4 on instance B exceeds Better Auth's /sign-in rule (3 req / 10s) -> HTTP 429
+    const res4 = await instanceB.handler(signInRequest('203.0.113.10'))
+    expect(res4.status).toBe(429)
+    expect(Number(res4.headers.get('X-Retry-After'))).toBeGreaterThan(0)
+    const body4 = await res4.json()
+    expect(body4.message).toContain('Too many requests')
+
+    // A separate client IP gets its own independent bucket in the DB and is not blocked
+    const otherIpRes = await instanceB.handler(signInRequest('203.0.113.99'))
+    expect(otherIpRes.status).not.toBe(429)
+    const otherBucket = sharedDb.rateLimit.find(
+      (row) => row.key === '203.0.113.99|/sign-in/email'
+    )
+    expect(otherBucket?.count).toBe(1)
+
+    // Password-reset endpoint is also rate-limited in the database (3 req / 60s)
+    const resetRequest = () =>
+      new Request('http://localhost:3000/api/auth/request-password-reset', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '203.0.113.50',
+        },
+        body: JSON.stringify({
+          email: 'reset-target@example.com',
+          redirectTo: '/reset-password',
+        }),
+      })
+
+    for (let i = 0; i < 3; i++) {
+      const r = await instanceA.handler(resetRequest())
+      expect(r.status).not.toBe(429)
+    }
+    const resetBlocked = await instanceB.handler(resetRequest())
+    expect(resetBlocked.status).toBe(429)
+    expect(
+      sharedDb.rateLimit.find((row) => row.key === '203.0.113.50|/request-password-reset')?.count
+    ).toBe(3)
   })
 })

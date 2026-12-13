@@ -21,6 +21,26 @@ export const MAGIC_LINK_SECURITY_CONFIG = {
   disableSignUp: true,
 } as const
 
+/**
+ * Persistent database-backed rate-limiting configuration for Better Auth (NF01).
+ *
+ * Uses PostgreSQL (`public."rateLimit"`) instead of process-local memory so limits
+ * survive cold starts and are shared across all serverless/multi-instance deployments.
+ *
+ * In addition to the global limit (100 req / 60s), Better Auth enforces stricter
+ * built-in rules on sensitive auth endpoints:
+ * - `/sign-in/*`, `/sign-up/*`, `/change-password*`, `/change-email*`: 3 req / 10s
+ * - `/request-password-reset`, `/forget-password*`, `/send-verification-email`: 3 req / 60s
+ * - `/sign-in/magic-link` (magicLink plugin): 5 req / 60s
+ */
+export const AUTH_RATE_LIMIT_CONFIG = {
+  enabled: true,
+  window: 60,
+  max: 100,
+  storage: 'database' as const,
+  modelName: 'rateLimit' as const,
+}
+
 export interface MagicLinkLookupContext {
   context?: {
     internalAdapter?: {

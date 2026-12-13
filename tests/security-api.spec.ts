@@ -106,6 +106,36 @@ test.describe('Live HTTP API & Browser Security Suite (`tests/security-api.spec.
     expect(await res.json()).toEqual({ theme: 'light' })
   })
 
+  test('POST /api/auth/sign-in/email enforces database-backed rate limiting with HTTP 429 (NF01)', async ({
+    request,
+  }) => {
+    // Use a random RFC 5737 TEST-NET-2 IP so repeated runs do not collide with prior rate-limit windows
+    const testIp = `198.51.100.${Math.floor(Math.random() * 200) + 10}`
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const res = await request.post('/api/auth/sign-in/email', {
+        headers: { 'x-forwarded-for': testIp },
+        data: {
+          email: 'ratelimit-probe@example.test',
+          password: 'wrong-password-123',
+        },
+      })
+      expect(res.status(), `attempt ${attempt} should not be rate-limited yet`).not.toBe(429)
+    }
+
+    const blockedRes = await request.post('/api/auth/sign-in/email', {
+      headers: { 'x-forwarded-for': testIp },
+      data: {
+        email: 'ratelimit-probe@example.test',
+        password: 'wrong-password-123',
+      },
+    })
+    expect(blockedRes.status()).toBe(429)
+    const retryAfter = Number(blockedRes.headers()['x-retry-after'])
+    expect(retryAfter).toBeGreaterThan(0)
+    expect(retryAfter).toBeLessThanOrEqual(60)
+  })
+
   test('unauthenticated requests to protected routes redirect (307) to /login with callbackUrl', async ({
     request,
   }) => {

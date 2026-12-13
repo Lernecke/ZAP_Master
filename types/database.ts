@@ -1745,6 +1745,27 @@ export type Database = {
           },
         ]
       }
+      rateLimit: {
+        Row: {
+          id: string
+          key: string
+          count: number
+          lastRequest: number
+        }
+        Insert: {
+          id: string
+          key: string
+          count: number
+          lastRequest: number
+        }
+        Update: {
+          id?: string
+          key?: string
+          count?: number
+          lastRequest?: number
+        }
+        Relationships: []
+      }
       stripe_webhook_events: {
         Row: {
           event_id: string

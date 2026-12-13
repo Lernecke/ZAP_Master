@@ -1,9 +1,10 @@
 import { betterAuth } from "better-auth"
 import { magicLink } from "better-auth/plugins"
-import { Pool } from "pg"
+import { Pool, types, type CustomTypesConfig } from "pg"
 import {
   RESET_PASSWORD_TOKEN_EXPIRES_IN_SECONDS,
   AUTH_ACCOUNT_LINKING_CONFIG,
+  AUTH_RATE_LIMIT_CONFIG,
   MAGIC_LINK_SECURITY_CONFIG,
   dispatchMagicLinkIfAccountExists,
   dispatchResetPasswordEmail,
@@ -17,8 +18,21 @@ const databaseUrl =
   process.env.POSTGRES_URL ||
   "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 
+// Pool-scoped BIGINT (int8) parser so PostgreSQL returns Better Auth's
+// `rateLimit."lastRequest"` epoch-ms timestamp as a JS number rather than a string
+// (otherwise `lastRequest + windowInMs` in Better Auth concatenates strings in X-Retry-After).
+const authPoolTypes: CustomTypesConfig = {
+  getTypeParser: ((oid: number, format?: "text" | "binary") => {
+    if (oid === types.builtins.INT8) {
+      return (val: string) => Number(val)
+    }
+    return types.getTypeParser(oid, format)
+  }) as CustomTypesConfig["getTypeParser"],
+}
+
 const pool = new Pool({
   connectionString: databaseUrl,
+  types: authPoolTypes,
 })
 
 export const auth = betterAuth({
@@ -38,8 +52,12 @@ export const auth = betterAuth({
   account: {
     accountLinking: AUTH_ACCOUNT_LINKING_CONFIG,
   },
+  rateLimit: AUTH_RATE_LIMIT_CONFIG,
   advanced: {
     generateId: () => crypto.randomUUID(),
+    ipAddress: {
+      ipAddressHeaders: ["x-forwarded-for", "x-real-ip"],
+    },
   } as unknown as Record<string, unknown>,
   emailAndPassword: {
     enabled: true,
